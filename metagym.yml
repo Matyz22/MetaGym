@@ -1,0 +1,55 @@
+name: metagym-tracker
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # every 15 minutes
+  workflow_dispatch:                # lets you start a run by hand
+
+permissions:
+  contents: write
+
+concurrency:
+  group: metagym-tracker
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Save the current headcount
+        run: |
+          python - <<'EOF'
+          import csv, json, urllib.request
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          req = urllib.request.Request(
+              "https://metagym.cz/api/public/occupancy",
+              headers={"User-Agent": "metagym-tracker (personal)"},
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              gyms = json.load(resp)["gyms"]
+          count = next(g["count"] for g in gyms if g["code"] == "USTI")
+
+          path = Path("metagym_usti.csv")
+          is_new = not path.exists()
+          with path.open("a", newline="", encoding="utf-8") as f:
+              writer = csv.writer(f)
+              if is_new:
+                  writer.writerow(["time", "people"])
+              now = datetime.now(ZoneInfo("Europe/Prague"))
+              writer.writerow([now.isoformat(timespec="seconds"), count])
+          print(count)
+          EOF
+
+      - name: Commit the data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add metagym_usti.csv
+          git commit -m "Add headcount sample"
+          git pull --rebase
+          git push
